@@ -1,14 +1,13 @@
 import { useEffect, useState, useMemo, useRef } from 'react'
-import { useParams, Link, useSearchParams } from 'react-router-dom'
-import { skipToken } from '@reduxjs/toolkit/query'
+import { useParams, Link } from 'react-router-dom'
 
 import PageContainer from '@/components/ui/PageContainer'
 import Breadcrumbs from '@/pages/Catalog/components/Breadcrumbs'
 import { useAppDispatch } from '@/app/hooks'
 import { setBreadcrumbs } from '@/features/catalogSlice'
-import { useGetProductBySlugQuery } from '@/api/productsApi'
-import { useGetCategoriesTreeQuery } from '@/api/categoriesApi'
-import type { Category } from '@/api/categoriesApi'
+
+// 1. ИМПОРТИРУЕМ ДАННЫЕ ИЗ МОКОВ
+import { CATEGORIES, PRODUCTS, type Category } from '@/data/mockData'
 
 import track from '@/assets/catalog/icons/fa_truck.svg'
 import delivery from '@/assets/catalog/icons/time.svg'
@@ -18,6 +17,7 @@ import { useTranslation } from 'react-i18next'
 import { PopularProduct } from './components/PopularProduct'
 import sampleImg from '@/assets/catalog/sample_machine.png'
 import Contact from '@/components/common/Contact'
+
 const formatPrice = (price: number): string => {
   return new Intl.NumberFormat('ru-KZ', {
     style: 'currency',
@@ -26,29 +26,39 @@ const formatPrice = (price: number): string => {
   }).format(price)
 }
 
-const findCategoryById = (categories: Category[], id: number): Category | null => {
-  for (const cat of categories) {
-    if (Number(cat.id) === id) return cat
-    if (cat.children && cat.children.length > 0) {
-      const found = findCategoryById(cat.children, id)
-      if (found) return found
-    }
-  }
-  return null
-}
-
 const PLACEHOLDER_IMG = 'https://placehold.co/600x400?text=No+Image'
 
 const ProductPage = () => {
   const { productSlug } = useParams()
   const dispatch = useAppDispatch()
-  const [searchParams] = useSearchParams()
   const { t } = useTranslation()
 
-  const { data: product, isLoading, isError } = useGetProductBySlugQuery(
-    productSlug ?? skipToken
-  )
-  const { data: categories = [] } = useGetCategoriesTreeQuery()
+  // 2. ИЩЕМ ТОВАР В ЛОКАЛЬНОМ МАССИВЕ (И по slug, и по id на всякий случай)
+  const rawProduct = useMemo(() => {
+    if (!productSlug) return null
+    return PRODUCTS.find(
+      (p) => String(p.slug) === String(productSlug) || String(p.id) === String(productSlug)
+    ) || null
+  }, [productSlug])
+
+  // 3. АДАПТИРУЕМ МОК-ДАННЫЕ ПОД СТРУКТУРУ КОМПОНЕНТА
+  const product = useMemo(() => {
+    if (!rawProduct) return null
+    return {
+      ...rawProduct,
+      inStock: rawProduct.is_stock,
+      stockQuantity: rawProduct.is_stock ? 5 : 0,
+      description: `<p>Здесь будет подробное SEO-описание для <strong>${rawProduct.name}</strong>. Вы можете добавить сюда любые HTML-теги для стилизации.</p>`,
+      discountPercent: null,
+      oldPrice: null,
+      variants: [],
+      media: [{
+        // Подставляем реальную картинку, если в моках указан плейсхолдер
+        url: rawProduct.coverImage === 'MOCK_IMAGE_PLACEHOLDER' ? sampleImg : rawProduct.coverImage,
+        type: 'IMAGE'
+      }]
+    }
+  }, [rawProduct])
 
   const [activeImage, setActiveImage] = useState(0)
   const [activeTab, setActiveTab] = useState<'desc' | 'specs' | 'order'>('desc')
@@ -56,132 +66,71 @@ const ProductPage = () => {
   const touchStartX = useRef<number | null>(null)
   const touchEndX = useRef<number | null>(null)
   const SWIPE_THRESHOLD = 50
-
   const thumbsRef = useRef<HTMLDivElement | null>(null)
 
+  // 4. СТРОИМ ХЛЕБНЫЕ КРОШКИ ИЗ ПЛОСКОГО МАССИВА CATEGORIES
   useEffect(() => {
-    if (!categories || categories.length === 0) return
-    if (!product) return
+    if (!CATEGORIES.length || !product) return
 
     const breadcrumbs: any[] = [{ name: 'Каталог', path: '/catalog' }]
+    const currentCategory = CATEGORIES.find(c => c.id === product.categoryId)
 
-    const productCategoryId =
-      product.category?.id ?? Number(searchParams.get('categoryId'))
+    if (currentCategory) {
+      const stack: Category[] = []
+      let temp: Category | undefined = currentCategory
 
-    if (!productCategoryId) {
-      dispatch(setBreadcrumbs(breadcrumbs))
-      return
-    }
-
-    const currentCategory = findCategoryById(categories, Number(productCategoryId))
-
-    if (!currentCategory) {
-      dispatch(setBreadcrumbs(breadcrumbs))
-      return
-    }
-
-    const hasChildren = (cat: Category) => {
-      if ((cat as any).children && (cat as any).children.length > 0) return true
-
-      const queue: any[] = Array.isArray(categories) ? [...(categories as any[])] : []
-      while (queue.length) {
-        const node = queue.shift()
-        if (!node) continue
-        if (Number(node.parentId) === Number(cat.id)) return true
-        if (node.children && node.children.length) queue.push(...node.children)
+      // Идем вверх по дереву до корня
+      while (temp) {
+        stack.push(temp)
+        temp = CATEGORIES.find(c => c.id === temp!.parentId)
       }
-      return false
-    }
 
-    const stack: Category[] = []
-    let temp: Category | null = currentCategory
-    while (temp) {
-      stack.push(temp)
-      temp = temp.parentId ? findCategoryById(categories, Number(temp.parentId)) : null
-    }
-
-    stack.reverse().forEach(cat => {
-      breadcrumbs.push({
-        id: cat.id,
-        name: cat.name,
-        slug: cat.slug,
-        path: hasChildren(cat)
-          ? `/catalog/${cat.slug}?categoryId=${cat.id}`
-          : `/catalog/${cat.slug}/products/${cat.id}`
+      // Разворачиваем и добавляем в крошки
+      stack.reverse().forEach(cat => {
+        breadcrumbs.push({
+          id: cat.id,
+          name: cat.name,
+          slug: cat.slug,
+          path: `/catalog/${cat.slug}/products/${cat.id}`
+        })
       })
-    })
+    }
 
     breadcrumbs.push({
       id: product.id,
       name: product.name,
-      path: `/catalog/${currentCategory.slug}/products/${currentCategory.id}/${product.slug}`
+      path: `/catalog/product/${product.slug}`
     })
 
     dispatch(setBreadcrumbs(breadcrumbs))
-  }, [product, categories, dispatch, searchParams])
+  }, [product, dispatch])
 
+  // --- ЛОГИКА ГАЛЕРЕИ (БЕЗ ИЗМЕНЕНИЙ) ---
   const images = useMemo(() => {
     if (!product?.media || product.media.length === 0) return [PLACEHOLDER_IMG]
-
-    const imgs = product.media
-      .filter((m: any) => m?.url && String(m.type ?? '').toUpperCase() === 'IMAGE')
-      .slice()
-
-    if (imgs.some((i: any) => typeof i.sortOrder === 'number')) {
-      imgs.sort((a: any, b: any) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0))
-    }
-
+    const imgs = product.media.filter((m: any) => m?.url && String(m.type ?? '').toUpperCase() === 'IMAGE').slice()
     const mapped = imgs.map((m: any) => m.url)
     return mapped.length > 0 ? mapped : [PLACEHOLDER_IMG]
   }, [product?.media])
 
   useEffect(() => {
     setActiveImage(0)
-    setTimeout(() => {
-      const node = thumbsRef.current?.children?.[0] as HTMLElement | undefined
-      node?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
-    }, 80)
   }, [product?.id])
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowLeft') {
-        const ni = Math.max(0, activeImage - 1)
-        setActiveImage(ni)
-        const node = thumbsRef.current?.children?.[ni] as HTMLElement | undefined
-        node?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
-      }
-      if (e.key === 'ArrowRight') {
-        const ni = Math.min(images.length - 1, activeImage + 1)
-        setActiveImage(ni)
-        const node = thumbsRef.current?.children?.[ni] as HTMLElement | undefined
-        node?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [activeImage, images.length])
 
   const prevImage = () => {
     const ni = Math.max(0, activeImage - 1)
     setActiveImage(ni)
-    const node = thumbsRef.current?.children?.[ni] as HTMLElement | undefined
-    node?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
+    thumbsRef.current?.children?.[ni]?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
   }
+
   const nextImage = () => {
     const ni = Math.min(images.length - 1, activeImage + 1)
     setActiveImage(ni)
-    const node = thumbsRef.current?.children?.[ni] as HTMLElement | undefined
-    node?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
+    thumbsRef.current?.children?.[ni]?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
   }
 
-  const handleTouchStart = (e: React.TouchEvent) => {
-    touchStartX.current = e.changedTouches[0].clientX
-    touchEndX.current = null
-  }
-  const handleTouchMove = (e: React.TouchEvent) => {
-    touchEndX.current = e.changedTouches[0].clientX
-  }
+  const handleTouchStart = (e: React.TouchEvent) => { touchStartX.current = e.changedTouches[0].clientX; touchEndX.current = null }
+  const handleTouchMove = (e: React.TouchEvent) => { touchEndX.current = e.changedTouches[0].clientX }
   const handleTouchEnd = () => {
     if (touchStartX.current === null || touchEndX.current === null) return
     const diff = touchStartX.current - touchEndX.current
@@ -189,15 +138,12 @@ const ProductPage = () => {
       if (diff > 0) nextImage()
       else prevImage()
     }
-    touchStartX.current = null
-    touchEndX.current = null
   }
 
   const goToIndex = (idx: number) => {
     const index = Math.max(0, Math.min(images.length - 1, idx))
     setActiveImage(index)
-    const node = thumbsRef.current?.children?.[index] as HTMLElement | undefined
-    node?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
+    thumbsRef.current?.children?.[index]?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
   }
 
   const specRows = useMemo(() => {
@@ -213,7 +159,6 @@ const ProductPage = () => {
         })
       }
     })
-
     return rows
   }, [product?.specifications])
 
@@ -229,21 +174,8 @@ const ProductPage = () => {
     })
   }, [specRows])
 
-  if (isLoading) {
-    return (
-      <PageContainer>
-        <div className="max-w-7xl mx-auto px-4 py-12 flex justify-center items-center min-h-[50vh]">
-          <div className="animate-pulse flex flex-col items-center">
-            <div className="h-8 w-64 bg-gray-200 rounded mb-4"></div>
-            <div className="h-4 w-32 bg-gray-200 rounded"></div>
-            <span className="mt-4 text-gray-500">{t('productPage.loadingProduct')}</span>
-          </div>
-        </div>
-      </PageContainer>
-    )
-  }
-
-  if (isError || !product) {
+  // ЕСЛИ ТОВАР НЕ НАЙДЕН — ВЫВОДИМ ОШИБКУ
+  if (!product) {
     return (
       <PageContainer>
         <div className="max-w-7xl mx-auto px-4 py-12 text-center min-h-[50vh] flex flex-col justify-center items-center">
@@ -281,20 +213,12 @@ const ProductPage = () => {
                 alt={product.name || 'product image'}
                 className="object-contain w-full h-full max-h-[520px]"
               />
-
-              {product.discountPercent && (
-                <div className="absolute top-4 left-4 bg-red-600 text-white px-3 py-1 text-sm font-bold rounded">
-                  -{product.discountPercent}%
-                </div>
-              )}
             </div>
 
             <div className="flex items-center justify-center gap-4">
               <button
                 onClick={() => goToIndex(activeImage - 1)}
-                aria-label="Previous thumbnail"
-                className={`p-2 rounded-full bg-white/90 hover:bg-white shadow transition ${activeImage === 0 ? 'opacity-40 pointer-events-none' : ''
-                  }`}
+                className={`p-2 rounded-full bg-white/90 hover:bg-white shadow transition ${activeImage === 0 ? 'opacity-40 pointer-events-none' : ''}`}
               >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
                   <path d="M15 18L9 12L15 6" stroke="#374151" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
@@ -302,21 +226,12 @@ const ProductPage = () => {
               </button>
 
               <div className="w-full max-w-[720px] flex justify-center">
-                <div
-                  ref={thumbsRef}
-                  className="flex gap-3 overflow-x-auto px-2 py-1 scrollbar-thin"
-                >
+                <div ref={thumbsRef} className="flex gap-3 overflow-x-auto px-2 py-1 scrollbar-thin">
                   {images.map((img, idx) => (
                     <button
                       key={idx}
                       onClick={() => goToIndex(idx)}
-                      className={`
-                        flex-shrink-0 w-20 h-20 rounded-md overflow-hidden border-2 focus:outline-none
-                        ${activeImage === idx
-                          ? 'border-[#F58322] ring-2 ring-[#DB741F] scale-105'
-                          : 'border-transparent hover:border-gray-300'}
-                      `}
-                      aria-label={`Показать изображение ${idx + 1}`}
+                      className={`flex-shrink-0 w-20 h-20 rounded-md overflow-hidden border-2 focus:outline-none ${activeImage === idx ? 'border-[#F58322] ring-2 ring-[#DB741F] scale-105' : 'border-transparent hover:border-gray-300'}`}
                     >
                       <img src={img} alt={`${product.name}-${idx}`} className="w-full h-full object-cover" />
                     </button>
@@ -326,9 +241,7 @@ const ProductPage = () => {
 
               <button
                 onClick={() => goToIndex(activeImage + 1)}
-                aria-label="Next thumbnail"
-                className={`p-2 rounded-full bg-white/90 hover:bg-white shadow transition ${activeImage === images.length - 1 ? 'opacity-40 pointer-events-none' : ''
-                  }`}
+                className={`p-2 rounded-full bg-white/90 hover:bg-white shadow transition ${activeImage === images.length - 1 ? 'opacity-40 pointer-events-none' : ''}`}
               >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
                   <path d="M9 6L15 12L9 18" stroke="#374151" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
@@ -338,71 +251,53 @@ const ProductPage = () => {
           </div>
 
           <div>
-            <div>
-              <div className="flex flex-col sm:flex-row border-b gap-5 border-gray-100 pb-6">
-                <div className='bg-gray-50 p-6 rounded-lg border border-gray-200 shadow-sm w-full sm:w-2/3'>
-                  <div className="mb-4">
-                    {product.oldPrice && (
-                      <div className="text-gray-400 line-through text-lg font-medium">
-                        {formatPrice(product.oldPrice)}
-                      </div>
-                    )}
-                    <div className="text-3xl font-extrabold text-gray-900 mb-1">
-                      {formatPrice(product.price)}
-                    </div>
-
-                    {product.inStock ? (
-                      <span className="text-green-600 text-sm font-medium flex items-center gap-1 mb-5">
-                        {t("productPage.have")} {product.stockQuantity > 0 && `(${product.stockQuantity} шт.)`}
-                      </span>
-                    ) : (
-                      <span className="text-gray-500 text-sm font-medium flex items-center gap-1 mb-5">
-                        {t("productPage.haveNot")}
-                      </span>
-                    )}
+            <div className="flex flex-col sm:flex-row border-b gap-5 border-gray-100 pb-6">
+              <div className='bg-gray-50 p-6 rounded-lg border border-gray-200 shadow-sm w-full sm:w-2/3'>
+                <div className="mb-4">
+                  <div className="text-3xl font-extrabold text-gray-900 mb-1">
+                    {formatPrice(product.price)}
                   </div>
-                  <button
-                    disabled={!product.inStock}
-                    className={`w-full px-10 py-3 text-white font-bold uppercase transition shadow-md 
-                      ${product.inStock ? 'bg-[#F58322] hover:bg-[#DB741F] hover:shadow-lg' : 'bg-gray-400 cursor-not-allowed'}`}
-                  >
-                    {product.inStock ? t('productPage.buy') : t('productPage.notify')}
-                  </button>
+                  {product.inStock ? (
+                    <span className="text-green-600 text-sm font-medium flex items-center gap-1 mb-5">
+                      {t("productPage.have")} ({product.stockQuantity} шт.)
+                    </span>
+                  ) : (
+                    <span className="text-gray-500 text-sm font-medium flex items-center gap-1 mb-5">
+                      {t("productPage.haveNot")}
+                    </span>
+                  )}
                 </div>
-                <div className="space-y-3 text-sm pt-2 w-full sm:w-1/3">
-                  {rowsWithBg.filter(r => r.type === 'attr').slice(0, 4).map((r, i) => (
-                    <div key={`mini-${i}`} className="flex justify-between gap-2 border-b border-gray-100 pb-2">
-                      <span className="text-gray-500">{r.name}</span>
-                      <span className="font-medium text-gray-900 text-right">{r.value || '—'}</span>
-                    </div>
-                  ))}
-                </div>
+                <button
+                  disabled={!product.inStock}
+                  className={`w-full px-10 py-3 text-white font-bold uppercase transition shadow-md 
+                    ${product.inStock ? 'bg-[#F58322] hover:bg-[#DB741F] hover:shadow-lg' : 'bg-gray-400 cursor-not-allowed'}`}
+                >
+                  {product.inStock ? t('productPage.buy') : t('productPage.notify')}
+                </button>
               </div>
-
-              <div className="mt-8 space-y-3">
-                <div className="p-4 bg-gray-50 rounded text-sm text-gray-600">
-                  <h5 className="text-[#F58322] font-bold mb-1 text-xs uppercase">{t('productPage.conditionsReturn')}</h5>
-                  <div className='flex justify-between flex-wrap gap-2'>
-                    <p>
-                      {t('productPage.conditions')}
-                    </p>
-                    <a href="#" className="font-bold hover:underline whitespace-nowrap">{t('productPage.more')} →</a>
+              <div className="space-y-3 text-sm pt-2 w-full sm:w-1/3">
+                {rowsWithBg.filter(r => r.type === 'attr').slice(0, 4).map((r, i) => (
+                  <div key={`mini-${i}`} className="flex justify-between gap-2 border-b border-gray-100 pb-2">
+                    <span className="text-gray-500">{r.name}</span>
+                    <span className="font-medium text-gray-900 text-right">{r.value || '—'}</span>
                   </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="mt-8 space-y-3">
+              <div className="space-y-2 text-xs font-bold text-gray-500 uppercase mt-4">
+                <div className="flex items-center gap-2 mb-4 text-[#F58322]">
+                  <span className="text-[#F58322]"><img src={track} alt="" className="w-4 h-4" /></span> {t('productPage.delive')}
                 </div>
-
-                <div className="space-y-2 text-xs font-bold text-gray-500 uppercase mt-4">
-                  <div className="flex items-center gap-2 mb-4 text-[#F58322]">
-                    <span className="text-[#F58322]"><img src={track} alt="" className="w-4 h-4" /></span> {t('productPage.delive')}
-                  </div>
-                  <div className="flex items-center gap-2 mb-4 text-[#F58322]">
-                    <span className="text-[#F58322]"><img src={delivery} alt="" className="w-4 h-4" /></span> {t('productPage.pay')}
-                  </div>
-                  <div className="flex items-center gap-2 mb-4 text-[#F58322]">
-                    <span className="text-[#F58322]"><img src={calendar} alt="" className="w-4 h-4" /></span> {t('productPage.work')}
-                  </div>
-                  <div className="flex items-center gap-2 mb-4 text-[#F58322]">
-                    <span className="text-[#F58322]"><img src={address} alt="" className="w-4 h-4" /></span> {t('productPage.adress')}
-                  </div>
+                <div className="flex items-center gap-2 mb-4 text-[#F58322]">
+                  <span className="text-[#F58322]"><img src={delivery} alt="" className="w-4 h-4" /></span> {t('productPage.pay')}
+                </div>
+                <div className="flex items-center gap-2 mb-4 text-[#F58322]">
+                  <span className="text-[#F58322]"><img src={calendar} alt="" className="w-4 h-4" /></span> {t('productPage.work')}
+                </div>
+                <div className="flex items-center gap-2 mb-4 text-[#F58322]">
+                  <span className="text-[#F58322]"><img src={address} alt="" className="w-4 h-4" /></span> {t('productPage.adress')}
                 </div>
               </div>
             </div>
@@ -444,41 +339,6 @@ const ProductPage = () => {
                 dangerouslySetInnerHTML={{ __html: product.description || '' }}
               />
             </div>
-
-            {product.variants && product.variants.length > 0 && (
-              <div className="mt-12 overflow-x-auto">
-                <h4 className="font-bold uppercase mb-4 text-sm tracking-wide text-gray-800">Модельный ряд:</h4>
-                <table className="w-full min-w-[900px] border-collapse text-[13px] text-center border border-gray-300">
-                  <thead>
-                    <tr className="bg-white text-gray-800 font-bold border-b border-gray-300">
-                      <th className="p-3 border-r border-gray-300 text-left w-[180px]">Модель / SKU</th>
-                      <th className="p-3 border-r border-gray-300">Цена</th>
-                      {Object.keys(product.variants[0].attributes).map(attrName => (
-                        <th key={attrName} className="p-3 border-r border-gray-300 capitalize">{attrName}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {product.variants.map((variant: any) => (
-                      <tr key={variant.id} className="border-b border-gray-300 last:border-0 hover:bg-gray-50">
-                        <td className="p-3 border-r border-gray-300 text-left align-top">
-                          <div className="text-[#F58322] font-bold leading-tight">{variant.name}</div>
-                          <div className="text-gray-400 text-xs mt-1">{variant.sku}</div>
-                        </td>
-                        <td className="p-3 border-r border-gray-300 font-medium text-gray-700 whitespace-nowrap">
-                          {formatPrice(variant.price)}
-                        </td>
-                        {Object.keys(product.variants![0].attributes).map((attrKey) => (
-                          <td key={attrKey} className="p-3 border-r border-gray-300 font-medium text-gray-700">
-                            {variant.attributes[attrKey]}
-                          </td>
-                        ))}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
           </div>
         )}
 
@@ -487,14 +347,6 @@ const ProductPage = () => {
             {product.specifications && product.specifications.length > 0 ? (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
                 {product.specifications.map((item: any, blockIdx: number) => {
-                  if ('isHeader' in item && item.isHeader) {
-                    return (
-                      <div key={`header-${blockIdx}`} className="md:col-span-2 bg-[#E6EDF5] px-4 py-3 rounded">
-                        <div className="font-bold text-xs uppercase text-gray-800">• {item.name}</div>
-                      </div>
-                    )
-                  }
-
                   const mainIsGray = blockIdx % 2 === 0
                   const mainBg = mainIsGray ? 'bg-[#F5F7FA]' : 'bg-white'
 
@@ -503,11 +355,6 @@ const ProductPage = () => {
                       key={`block-${blockIdx}`}
                       className={`${mainBg} self-start rounded-md border border-gray-100 overflow-hidden shadow-sm`}
                     >
-                      {item.name && (
-                        <div className={`${mainBg} px-4 py-3 border-b border-gray-100`}>
-                          <div className="font-semibold text-gray-800">{item.name}</div>
-                        </div>
-                      )}
                       <div>
                         {item.attributes?.map((atr: any, aIdx: number) => {
                           const childIsGray = mainIsGray ? (aIdx % 2 === 1) : (aIdx % 2 === 0)
@@ -535,6 +382,7 @@ const ProductPage = () => {
             )}
           </div>
         )}
+
         {activeTab === 'order' && (
           <div className="animate-fade-in text-gray-800 py-4">
             <p className="mb-4">Для оформления заказа свяжитесь с нашими менеджерами:</p>

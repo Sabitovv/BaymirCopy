@@ -1,8 +1,8 @@
+// src/pages/Catalog/CatalogPage.tsx
 import { useEffect, useMemo } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useAppDispatch } from '@/app/hooks'
 import { clearBreadcrumbs, setBreadcrumbs } from '@/features/catalogSlice'
-import { useGetCategoriesTreeQuery } from '@/api/categoriesApi'
 
 import PageContainer from '@/components/ui/PageContainer'
 import CategoriesMenu from '@/components/common/CategoriesMenu'
@@ -15,14 +15,17 @@ import StaggerItem from '@/components/animations/StaggerItem'
 import sampleImg from '@/assets/catalog/sample_machine.png'
 import { PopularProduct } from './components/PopularProduct'
 
+import { CATEGORIES, type Category } from '@/data/mockData'
+
 const CatalogPage = () => {
-  const { data } = useGetCategoriesTreeQuery()
+  const data = CATEGORIES
+
   const navigate = useNavigate()
   const dispatch = useAppDispatch()
   const location = useLocation()
 
   const currentCategory = useMemo(() => {
-    if (!data) return null
+    if (!data.length) return null
     const pathSegments = location.pathname
       .replace(/^\/catalog/, '')
       .split('/')
@@ -34,7 +37,7 @@ const CatalogPage = () => {
   }, [location.pathname, data])
 
   useEffect(() => {
-    if (!data) return
+    if (!data.length) return
 
     if (!currentCategory) {
       dispatch(clearBreadcrumbs())
@@ -43,8 +46,8 @@ const CatalogPage = () => {
 
     const breadcrumbsList = [{ name: 'Каталог', path: '/catalog' }]
 
-    const stack: typeof data = []
-    let temp: typeof currentCategory | undefined | null = currentCategory
+    const stack: Category[] = []
+    let temp: Category | undefined | null = currentCategory
 
     while (temp) {
       stack.push(temp)
@@ -53,13 +56,9 @@ const CatalogPage = () => {
     }
 
     stack.reverse().forEach((cat) => {
-      const hasChildren = data.some((i) => Number(i.parentId) === Number(cat.id))
-
       breadcrumbsList.push({
         name: cat.name,
-        path: hasChildren
-          ? `/catalog/${cat.slug}?categoryId=${cat.id}`
-          : `/catalog/${cat.slug}/products/${cat.id}`,
+        path: `/catalog/${cat.slug}/products/${cat.id}`,
       })
     })
 
@@ -67,41 +66,20 @@ const CatalogPage = () => {
   }, [currentCategory, data, dispatch])
 
   const visibleCategories = useMemo(() => {
-    if (!data) return []
+    if (!data.length) return []
     return currentCategory
       ? data.filter((item) => item.parentId === currentCategory.id)
       : data.filter((item) => item.parentId === null)
   }, [data, currentCategory])
 
-  // const products = useMemo(() => Array.from({ length: 8 }).map((_, i) => ({
-  //   id: i + 1,
-  //   title: `Лазерный станок модель ${i + 1}`,
-  //   price: '10 500 000 ₸',
-  //   image: prodImg
-  // })), [])
-
-  // const scrollBy = (dir: 'left' | 'right') => {
-  //   const sc = scrollerRef.current
-  //   if (!sc) return
-  //   const step = sc.clientWidth * 0.7
-  //   sc.scrollTo({
-  //     left: dir === 'left' ? sc.scrollLeft - step : sc.scrollLeft + step,
-  //     behavior: 'smooth'
-  //   })
-  // }
-
-  const hasChildren = (id: number | string) => {
-    return data?.some((item) => item.parentId === id)
-  }
-
-  if (!data) return null
+  if (!data.length) return null
 
   return (
     <PageContainer>
       <div className="mt-12 px-4 md:px-6 lg:px-0">
         <ScrollReveal>
           <h1 className="font-oswald text-3xl md:text-4xl font-bold uppercase mb-10">
-            Каталог товаров
+            {currentCategory ? currentCategory.name : 'Каталог товаров'}
           </h1>
         </ScrollReveal>
 
@@ -114,18 +92,13 @@ const CatalogPage = () => {
             <CategoriesMenu />
           </aside>
 
-          <main className="ml-0 lg:ml-5"> 
+          <main className="ml-0 lg:ml-5">
             <StaggerContainer key={location.pathname} className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-6">
               {visibleCategories.map((item) => (
                 <StaggerItem key={item.id}>
                   <div
                     onClick={() => {
-                      const isLeaf = !hasChildren(item.id)
-                      if (isLeaf) {
-                        navigate(`/catalog/${item.slug}/products/${item.id}?categoryId=${item.id}`)
-                      } else {
-                        navigate(`/catalog/${item.slug}?categoryId=${item.id}`)
-                      }
+                      navigate(`/catalog/${item.slug}/products/${item.id}`)
                     }}
                     className="bg-white p-6 shadow-sm hover:shadow-md hover:-translate-y-1 transition-all duration-300 rounded-lg cursor-pointer flex flex-col items-center group"
                   >
@@ -140,7 +113,7 @@ const CatalogPage = () => {
                       />
                     </div>
 
-                    <p className="mt-4 font-semibold text-center text-gray-800">
+                    <p className="mt-4 font-semibold text-center text-gray-800 line-clamp-2">
                       {item.name}
                     </p>
                   </div>
@@ -154,7 +127,9 @@ const CatalogPage = () => {
             </StaggerContainer>
           </main>
         </div>
+
         <PopularProduct />
+
         <ScrollReveal>
           <section className="mb-16">
             <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-8 items-center">
